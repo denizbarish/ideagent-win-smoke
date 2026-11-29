@@ -39,7 +39,15 @@ jobs:
         run: |
           $a = if ('${{ matrix.scenario }}' -eq 'upgrade') { @('--updated','/S','--force-run') } else { @('/S') }
           if ('${{ matrix.scenario }}' -eq 'upgrade') { Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3 }
-          $p = Start-Process .\new.exe -ArgumentList $a -Wait -PassThru; "0.4.1 kurulum ($($a -join ' ')): $($p.ExitCode)"
+          "kalan ideagent surecleri: $((Get-Process ideagent -ErrorAction SilentlyContinue).Count)"
+          $p = Start-Process .\new.exe -ArgumentList $a -PassThru
+          if (-not $p.WaitForExit(300000)) {
+            'KURULUM 5 DK ICINDE BITMEDI'
+            Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle -AutoSize | Out-String -Width 200
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'ideagent|new|Un_|nsis|au_' } | Format-Table ProcessId, ParentProcessId, Name, CommandLine -AutoSize | Out-String -Width 300
+            throw 'kurulum takildi'
+          }
+          "0.4.1 kurulum ($($a -join ' ')): $($p.ExitCode)"
           Start-Sleep 25
           $key = Get-ChildItem 'HKCU:\Software' | Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation -like '*Programs*' } | Select-Object -First 1
           $loc = (Get-ItemProperty $key.PSPath).InstallLocation; "InstallLocation: $loc"
