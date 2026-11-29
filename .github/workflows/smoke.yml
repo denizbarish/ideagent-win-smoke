@@ -1,0 +1,77 @@
+name: windows-smoke
+on: [push, workflow_dispatch]
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Kurulum dosyasini indir ve dogrula
+        run: |
+          $u = 'https://github.com/denizbarish/ideagent/releases/download/v0.4.0/ideagent-0.4.0-x64.exe'
+          Invoke-WebRequest $u -OutFile setup.exe
+          $h = (Get-FileHash setup.exe -Algorithm SHA256).Hash.ToLower()
+          "sha256 $h"
+          if ($h -ne 'f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc') { throw 'sha256 uyusmuyor' }
+      - name: Sessiz kurulum
+        run: |
+          $p = Start-Process .\setup.exe -ArgumentList '/S' -Wait -PassThru
+          "kurulum cikis kodu $($p.ExitCode)"
+          $exe = "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"
+          if (-not (Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 1 | Select-Object FullName; throw 'ideagent.exe yok' }
+          (Get-Item $exe).VersionInfo | Format-List ProductVersion, FileVersion
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter '*ideagent*' | Select-Object FullName
+      - name: Uygulamayi ac, 30 sn calissin, ekran goruntusu
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"
+          Start-Process $exe
+          Start-Sleep -Seconds 30
+          $procs = Get-Process ideagent -ErrorAction SilentlyContinue
+          "ideagent surec sayisi: $($procs.Count)"
+          $procs | Select-Object Id, MainWindowTitle | Format-Table
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\ekran.png")
+          Get-ChildItem "$env:APPDATA\ideagent" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize
+          Get-ChildItem "$env:APPDATA\ideagent\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+          if ($procs.Count -lt 1) { throw 'uygulama 30 sn icinde kapandi' }
+      - name: whisper-server.exe saglik
+        run: |
+          Invoke-WebRequest 'https://ideagent.org/api/v1/voice/whisper-server-1.9.5-win32-x64.exe' -OutFile whisper-server.exe -UserAgent 'ideagent-smoke'
+          $h = (Get-FileHash whisper-server.exe -Algorithm SHA256).Hash.ToLower(); "sha256 $h"
+          if ($h -ne '03e3514a62e1369a98f5d503bb893bce17cfe4207072346fd6aa984d9033266f') { throw 'sha256 uyusmuyor' }
+          $p = Start-Process .\whisper-server.exe -ArgumentList '--help' -NoNewWindow -Wait -PassThru -RedirectStandardOutput w.out -RedirectStandardError w.err
+          "cikis kodu $($p.ExitCode)"; Get-Content w.out -TotalCount 5; Get-Content w.err -TotalCount 5
+          if ($p.ExitCode -ne 0) { throw 'whisper-server --help basarisiz' }
+      - name: Konusmaci paketi saglik
+        run: |
+          Invoke-WebRequest 'https://ideagent.org/api/v1/voice/speaker-embed-2.0.3-win32-x64.tar.gz' -OutFile spk.tar.gz -UserAgent 'ideagent-smoke'
+          $h = (Get-FileHash spk.tar.gz -Algorithm SHA256).Hash.ToLower(); "sha256 $h"
+          if ($h -ne '8757fdad217f5cb498cbbff7593c70b86b877979e6687b36bbc638746c9425e9') { throw 'sha256 uyusmuyor' }
+          & "$env:SystemRoot\System32\tar.exe" -tvzf spk.tar.gz
+          New-Item -ItemType Directory bin | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xzf spk.tar.gz -C bin
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process .\bin\speaker-embed.exe -ArgumentList '--help' -NoNewWindow -Wait -PassThru -WorkingDirectory bin -RedirectStandardOutput s.out -RedirectStandardError s.err
+          "cikis kodu $($p.ExitCode)"; Get-Content s.out -TotalCount 5; Get-Content s.err -TotalCount 5
+          if ($p.ExitCode -ne 0) { throw 'speaker-embed --help basarisiz' }
+      - name: Kaldirma
+        if: always()
+        run: |
+          Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          $u = Get-ChildItem "$env:LOCALAPPDATA\Programs\ideagent" -Filter 'Uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $u) { 'kaldirici yok'; exit 0 }
+          $p = Start-Process $u.FullName -ArgumentList '/S' -Wait -PassThru
+          Start-Sleep -Seconds 5
+          "kaldirma cikis kodu $($p.ExitCode); klasor kaldi mi: $(Test-Path "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe")"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran
+          path: ekran.png
