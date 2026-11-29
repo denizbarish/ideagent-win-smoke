@@ -1,0 +1,56 @@
+name: dictate
+on: workflow_dispatch
+jobs:
+  dictate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: playwright-core
+        run: npm i --no-save --no-audit --no-fund playwright-core@1.49.1
+      - name: Ses dosyasi ve mikrofon izni
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 48000, ([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen), ([System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$PWD\ornek.wav", $fmt)
+          $s.Speak('Hello world. This is a quick test of the dictation engine on Windows.')
+          $s.Dispose()
+          foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged') {
+            New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name Value -Value 'Allow'
+          }
+      - name: 0.4.1 kur ve sahte mikrofonla ac
+        run: |
+          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.1/ideagent-0.4.1-${{ matrix.arch }}.exe" -OutFile app.exe
+          $p = Start-Process .\app.exe -ArgumentList '/S' -PassThru; if (-not $p.WaitForExit(300000)) { throw 'kurulum takildi' }
+          Start-Sleep 5
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter ideagent.exe -Depth 2 | Select-Object -First 1 -ExpandProperty FullName
+          "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
+          Start-Process $exe -ArgumentList '--remote-debugging-port=9222', '--use-fake-device-for-media-stream', "--use-file-for-fake-audio-capture=$PWD\ornek.wav", '--use-fake-ui-for-media-stream'
+          Start-Sleep 20
+      - name: Uygulamanin dikte hatti
+        run: node dictate.mjs
+      - name: Kaldirma
+        if: always()
+        run: |
+          Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          if (-not $env:EXE) { exit 0 }
+          $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
+          $p = Start-Process $u.FullName -ArgumentList '/S' -PassThru; $null = $p.WaitForExit(120000); "kaldirma: $($p.ExitCode)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dikte-${{ matrix.arch }}
+          path: ekran-*.png

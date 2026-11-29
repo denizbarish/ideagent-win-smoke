@@ -1,0 +1,36 @@
+import { chromium } from 'playwright-core'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const b = await chromium.connectOverCDP('http://127.0.0.1:9222')
+const main = () => b.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('/renderer/index.html') && !p.url().includes('#'))
+let page
+for (let i = 0; i < 30 && !(page = main()); i++) await sleep(1000)
+await page.evaluate(() => window.ideagent.app.completeOnboarding())
+await page.reload(); await sleep(5000)
+const st = () => page.evaluate(() => window.ideagent.voice.status())
+let s = await st()
+console.log('ses once', JSON.stringify({ pack: s.pack, enabled: s.enabled, mic: s.mic, style: s.style }))
+if (s.pack !== 'installed') await page.evaluate(() => window.ideagent.voice.pack('install'))
+for (let i = 0; i < 600 && s.pack !== 'installed'; i++) {
+  await sleep(2000); s = await st()
+  if (i % 15 === 0) console.log('paket', s.pack, s.progress ? Math.round((100 * s.progress.received) / s.progress.total) + '%' : '', s.error ?? '')
+  if (s.error) { console.log('PAKET HATASI', s.error); process.exit(1) }
+}
+console.log('ses sonra', JSON.stringify({ pack: s.pack, version: s.version, enabled: s.enabled, mic: s.mic, engine: s.engine }))
+await page.reload(); await sleep(5000)
+await page.evaluate(() => { window.__ev = []; window.ideagent.voice.onEvent((e) => window.__ev.push(e)) })
+const box = page.locator('[aria-label="Mesaj"]').first()
+await box.click()
+await page.screenshot({ path: 'ekran-dikte-once.png' })
+await page.keyboard.down('Control'); await page.keyboard.down('Alt'); await page.keyboard.down('Space')
+await sleep(1500)
+await page.screenshot({ path: 'ekran-dinliyor.png' })
+await sleep(6500)
+await page.keyboard.up('Space'); await page.keyboard.up('Alt'); await page.keyboard.up('Control')
+let ev = []
+for (let i = 0; i < 90; i++) { await sleep(2000); ev = await page.evaluate(() => window.__ev); if (ev.some((e) => e.type === 'final' || e.type === 'error')) break }
+await sleep(1500)
+console.log('olaylar', JSON.stringify(ev.filter((e) => e.type !== 'partial')).slice(0, 600))
+const val = await box.inputValue().catch(async () => box.innerText())
+console.log('kutudaki metin:', JSON.stringify(val))
+await page.screenshot({ path: 'ekran-dikte-sonra.png' })
+process.exit(/test/i.test(val) ? 0 : 1)
