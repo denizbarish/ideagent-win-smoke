@@ -25,7 +25,7 @@ jobs:
           Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.1/ideagent-0.4.1-${{ matrix.arch }}.exe" -OutFile old.exe
           $p = Start-Process .\old.exe -ArgumentList '/S' -PassThru; if (-not $p.WaitForExit(300000)) { throw 'kurulum takildi' }
           Start-Sleep 5
-          $exe = "$env:LOCALAPPDATA\Programs\@ideagentdesktop\ideagent.exe"; "surum once: $((Get-Item $exe).VersionInfo.ProductVersion)"
+          $exe = "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"; "surum once: $((Get-Item $exe).VersionInfo.ProductVersion)"
           "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
           Start-Process $exe -ArgumentList '--remote-debugging-port=9222'
           Start-Sleep 20
