@@ -35,7 +35,7 @@ jobs:
           if (-not (Test-Path "$ud\ideagent.db")) { throw 'ideagent.db yok' }
           'isaret' | Out-File "$ud\smoke-isaret.txt"
           "DB_HASH=$((Get-Item "$ud\ideagent.db").Length)" | Out-File $env:GITHUB_ENV -Append
-      - name: 0.4.1 kur (upgrade: uygulama icindeki guncelleyicinin argumanlariyla)
+      - name: 0.4.1 kur, upgrade ise uygulama ici guncelleyici argumanlariyla
         run: |
           $a = if ('${{ matrix.scenario }}' -eq 'upgrade') { @('--updated','/S','--force-run') } else { @('/S') }
           if ('${{ matrix.scenario }}' -eq 'upgrade') { Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3 }
