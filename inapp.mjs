@@ -2,7 +2,8 @@ import { chromium } from 'playwright-core'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const b = await chromium.connectOverCDP('http://127.0.0.1:9222')
 let page
-for (let i = 0; i < 30 && !page; i++) { page = b.contexts().flatMap((c) => c.pages()).find((p) => !p.url().startsWith('devtools')); if (!page) await sleep(1000) }
+for (let i = 0; i < 30 && !page; i++) { page = b.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('/renderer/index.html') && !p.url().includes('#')); if (!page) await sleep(1000) }
+console.log('sayfalar', b.contexts().flatMap((c) => c.pages()).map((p) => p.url().split('/').pop()).join(' '))
 console.log('sayfa', page.url())
 const app = async () => (await page.evaluate(() => window.ideagent.updates.get())).components.find((c) => c.component === 'app')
 let s
