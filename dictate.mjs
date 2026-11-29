@@ -19,18 +19,27 @@ console.log('ses sonra', JSON.stringify({ pack: s.pack, version: s.version, enab
 await page.reload(); await sleep(5000)
 await page.evaluate(() => { window.__ev = []; window.ideagent.voice.onEvent((e) => window.__ev.push(e)) })
 const box = page.locator('[aria-label="Mesaj"]').first()
-await box.click()
-await page.screenshot({ path: 'ekran-dikte-once.png' })
-await page.keyboard.down('Control'); await page.keyboard.down('Alt'); await page.keyboard.down('Space')
-await sleep(1500)
-await page.screenshot({ path: 'ekran-dinliyor.png' })
-await sleep(6500)
-await page.keyboard.up('Space'); await page.keyboard.up('Alt'); await page.keyboard.up('Control')
-let ev = []
-for (let i = 0; i < 90; i++) { await sleep(2000); ev = await page.evaluate(() => window.__ev); if (ev.some((e) => e.type === 'final' || e.type === 'error')) break }
-await sleep(1500)
-console.log('olaylar', JSON.stringify(ev.filter((e) => e.type !== 'partial')).slice(0, 600))
-const val = await box.inputValue().catch(async () => box.innerText())
-console.log('kutudaki metin:', JSON.stringify(val))
-await page.screenshot({ path: 'ekran-dikte-sonra.png' })
-process.exit(/test/i.test(val) ? 0 : 1)
+const rounds = Number(process.env.ROUNDS || 1)
+let ok = true
+for (let r = 1; r <= rounds; r++) {
+  await box.fill('')
+  await box.click()
+  await page.evaluate(() => (window.__ev = []))
+  const t0 = Date.now()
+  await page.keyboard.down('Control'); await page.keyboard.down('Alt'); await page.keyboard.down('Space')
+  await sleep(1500)
+  await page.screenshot({ path: `ekran-dinliyor-${r}.png` })
+  await sleep(3500)
+  await page.keyboard.up('Space'); await page.keyboard.up('Alt'); await page.keyboard.up('Control')
+  const t1 = Date.now()
+  let ev = []
+  for (let i = 0; i < 150; i++) { await sleep(2000); ev = await page.evaluate(() => window.__ev); if (ev.some((e) => e.type === 'final' || e.type === 'error')) break }
+  await sleep(1500)
+  const parts = ev.filter((e) => e.type === 'partial').length
+  console.log(`dikte ${r}: birakistan sonra ${Math.round((Date.now() - t1) / 1000)} sn, ara sonuc ${parts}, olaylar`, JSON.stringify(ev.filter((e) => e.type !== 'partial')).slice(0, 400))
+  const val = await box.inputValue().catch(async () => box.innerText())
+  console.log(`dikte ${r} kutudaki metin:`, JSON.stringify(val))
+  await page.screenshot({ path: `ekran-dikte-${r}.png` })
+  if (!/test/i.test(val)) ok = false
+}
+process.exit(ok ? 0 : 1)
