@@ -19,13 +19,19 @@ jobs:
         run: |
           $p = Start-Process .\setup.exe -ArgumentList '/S' -Wait -PassThru
           "kurulum cikis kodu $($p.ExitCode)"
-          $exe = "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"
-          if (-not (Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 1 | Select-Object FullName; throw 'ideagent.exe yok' }
+          Start-Sleep -Seconds 10
+          'Uninstall kayitlari:'
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*ideagent*' } | Format-List DisplayName, DisplayVersion, InstallLocation, UninstallString
+          $found = Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, "$env:USERPROFILE" -Recurse -Filter 'ideagent.exe' -ErrorAction SilentlyContinue -Depth 4 | Select-Object -First 5
+          "bulunan: $($found.FullName -join ', ')"
+          if (-not $found) { throw 'ideagent.exe yok' }
+          $exe = $found[0].FullName
+          "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
           (Get-Item $exe).VersionInfo | Format-List ProductVersion, FileVersion
           Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter '*ideagent*' | Select-Object FullName
       - name: Uygulamayi ac, 30 sn calissin, ekran goruntusu
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"
+          $exe = $env:EXE
           Start-Process $exe
           Start-Sleep -Seconds 30
           $procs = Get-Process ideagent -ErrorAction SilentlyContinue
@@ -65,11 +71,11 @@ jobs:
         run: |
           Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 3
-          $u = Get-ChildItem "$env:LOCALAPPDATA\Programs\ideagent" -Filter 'Uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $u) { 'kaldirici yok'; exit 0 }
           $p = Start-Process $u.FullName -ArgumentList '/S' -Wait -PassThru
           Start-Sleep -Seconds 5
-          "kaldirma cikis kodu $($p.ExitCode); klasor kaldi mi: $(Test-Path "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe")"
+          "kaldirma cikis kodu $($p.ExitCode); exe kaldi mi: $(Test-Path $env:EXE)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
