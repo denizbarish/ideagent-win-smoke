@@ -1,0 +1,56 @@
+name: install-dir
+on: workflow_dispatch
+jobs:
+  dir:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Dosyalar
+        run: |
+          Invoke-WebRequest "https://github.com/denizbarish/ideagent-win-smoke/releases/download/test-dir/ideagent-0.4.0-x64.exe" -OutFile test.exe
+          if ((Get-FileHash test.exe -Algorithm SHA256).Hash.ToLower() -ne '88a78a7268b584eff7643b16f3222922f34f66660dfdd7ff39fe5d27c72cf2e4') { throw 'test sha256' }
+          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.0/ideagent-0.4.0-x64.exe" -OutFile rel.exe
+          if ((Get-FileHash rel.exe -Algorithm SHA256).Hash.ToLower() -ne 'f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc') { throw 'rel sha256' }
+      - name: Onceki surum (yalniz upgrade)
+        if: matrix.scenario == 'upgrade'
+        run: |
+          $p = Start-Process .\rel.exe -ArgumentList '/S' -Wait -PassThru; "0.4.0 kurulum: $($p.ExitCode)"
+          Start-Sleep 5
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\@ideagentdesktop\ideagent.exe")) { throw '0.4.0 eski klasorde degil' }
+      - name: Test kurulumu
+        run: |
+          $args = if ('${{ matrix.scenario }}' -eq 'upgrade') { @('--updated','/S') } else { @('/S') }
+          $p = Start-Process .\test.exe -ArgumentList $args -Wait -PassThru; "test kurulum ($($args -join ' ')): $($p.ExitCode)"
+          Start-Sleep 8
+          Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force
+          $key = Get-ChildItem 'HKCU:\Software' | Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation -like '*Programs*' } | Select-Object -First 1
+          $loc = (Get-ItemProperty $key.PSPath).InstallLocation; "InstallLocation: $loc"
+          $new = Test-Path "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"; $old = Test-Path "$env:LOCALAPPDATA\Programs\@ideagentdesktop\ideagent.exe"
+          "yeni klasor: $new; eski klasor: $old"
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" | Select-Object -ExpandProperty Name
+          $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ideagent.lnk").TargetPath; "kisayol: $lnk"
+          if ('${{ matrix.scenario }}' -eq 'fresh') { if (-not $new -or $old -or $loc -notlike '*\ideagent') { throw 'yeni kurulum ideagent klasorune gitmedi' } }
+          else { if ($new -or -not $old -or $loc -notlike '*\@ideagentdesktop') { throw 'guncelleme yerinde kalmadi' } }
+          if ($lnk -notlike "$loc*") { throw 'kisayol kurulum yerini gostermiyor' }
+          "EXE=$loc\ideagent.exe" | Out-File $env:GITHUB_ENV -Append
+      - name: Acilis
+        run: |
+          Start-Process $env:EXE; Start-Sleep 25
+          $n = (Get-Process ideagent -ErrorAction SilentlyContinue).Count; "surec: $n"; if ($n -lt 1) { throw 'acilmadi' }
+          Get-Process ideagent | Stop-Process -Force
+      - name: Kaldirma
+        if: always()
+        run: |
+          Start-Sleep 3
+          if (-not $env:EXE) { exit 0 }
+          $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
+          $p = Start-Process $u.FullName -ArgumentList '/S' -Wait -PassThru; Start-Sleep 5
+          "kaldirma: $($p.ExitCode); exe kaldi mi: $(Test-Path $env:EXE)"
+          if (Test-Path $env:EXE) { throw 'kaldirilmadi' }
