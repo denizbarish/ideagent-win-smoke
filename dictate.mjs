@@ -1,4 +1,5 @@
 import { chromium } from 'playwright-core'
+import { spawn } from 'node:child_process'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const b = await chromium.connectOverCDP('http://127.0.0.1:9222')
 const main = () => b.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('/renderer/index.html') && !p.url().includes('#'))
@@ -27,9 +28,11 @@ for (let r = 1; r <= rounds; r++) {
   await page.evaluate(() => (window.__ev = []))
   const t0 = Date.now()
   await page.keyboard.down('Control'); await page.keyboard.down('Alt'); await page.keyboard.down('Space')
+  // Sanal ses kartı: wav varsayılan çıkışa (CABLE Input) çalınır, uygulama CABLE Output'tan yakalar
+  if (process.env.PLAY_WAV) spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${process.env.PLAY_WAV}').PlaySync()`], { stdio: 'ignore' })
   await sleep(1500)
   await page.screenshot({ path: `ekran-dinliyor-${r}.png` })
-  await sleep(3500)
+  await sleep(Number(process.env.HOLD_MS || 5000) - 1500)
   await page.keyboard.up('Space'); await page.keyboard.up('Alt'); await page.keyboard.up('Control')
   const t1 = Date.now()
   let ev = []

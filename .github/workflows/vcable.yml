@@ -1,0 +1,83 @@
+name: vcable
+on: workflow_dispatch
+jobs:
+  vcable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: playwright-core
+        run: npm i --no-save --no-audit --no-fund playwright-core@1.49.1
+      - name: Ses servisi
+        run: |
+          foreach ($n in 'AudioEndpointBuilder', 'Audiosrv') { Set-Service $n -StartupType Automatic; Start-Service $n }
+          Get-Service AudioEndpointBuilder, Audiosrv | Format-Table -AutoSize
+      - name: Sanal ses karti
+        run: |
+          $ok = $false
+          foreach ($v in '45', '43') {
+            try { Invoke-WebRequest "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack$v.zip" -OutFile vb.zip; $ok = $true; "paket $v"; break } catch { "paket $v yok" }
+          }
+          if (-not $ok) { throw 'indirilemedi' }
+          Expand-Archive vb.zip -DestinationPath vb
+          $cat = Get-ChildItem vb -Filter *.cat -Recurse | Where-Object Name -like '*64*' | Select-Object -First 1
+          (Get-AuthenticodeSignature $cat.FullName).SignerCertificate | Export-Certificate -FilePath vb.cer | Out-Null
+          Import-Certificate -FilePath vb.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          $p = Start-Process (Get-ChildItem vb -Filter VBCABLE_Setup_x64.exe -Recurse | Select-Object -First 1).FullName -ArgumentList '-i', '-h' -PassThru
+          if (-not $p.WaitForExit(180000)) { throw 'kurulum takildi' }
+          Start-Sleep 10
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Format-Table -AutoSize
+      - name: Varsayilan aygitlar
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module AudioDeviceCmdlets -Scope CurrentUser -Force
+          Get-AudioDevice -List | Format-Table Index, Type, Name -AutoSize
+          $play = Get-AudioDevice -List | Where-Object { $_.Type -eq 'Playback' -and $_.Name -like '*CABLE Input*' } | Select-Object -First 1
+          $rec = Get-AudioDevice -List | Where-Object { $_.Type -eq 'Recording' -and $_.Name -like '*CABLE Output*' } | Select-Object -First 1
+          if (-not $play -or -not $rec) { throw 'CABLE aygitlari yok' }
+          Set-AudioDevice -ID $play.ID | Out-Null; Set-AudioDevice -ID $rec.ID | Out-Null
+          "cikis: $((Get-AudioDevice -Playback).Name)"; "giris: $((Get-AudioDevice -Recording).Name)"
+      - name: Ses dosyasi ve mikrofon izni
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 48000, ([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen), ([System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$PWD\ornek.wav", $fmt)
+          $s.Speak('Hello world. This is a quick test of the dictation engine on Windows.')
+          $s.Dispose()
+          foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged') {
+            New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name Value -Value 'Allow'
+          }
+      - name: 0.4.2 kur ve sahte mikrofon bayragi olmadan ac
+        run: |
+          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.2/ideagent-0.4.2-x64.exe" -OutFile app.exe
+          $p = Start-Process .\app.exe -ArgumentList '/S' -PassThru; if (-not $p.WaitForExit(300000)) { throw 'kurulum takildi' }
+          Start-Sleep 5
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter ideagent.exe -Depth 2 | Select-Object -First 1 -ExpandProperty FullName
+          "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
+          Start-Process $exe -ArgumentList '--remote-debugging-port=9222'
+          Start-Sleep 20
+      - name: Sanal kartla dikte
+        run: node dictate.mjs
+        env:
+          ROUNDS: 2
+          HOLD_MS: 8000
+          PLAY_WAV: ${{ github.workspace }}\ornek.wav
+      - name: Kaldirma
+        if: always()
+        run: |
+          Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+          if (-not $env:EXE) { exit 0 }
+          $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
+          $p = Start-Process $u.FullName -ArgumentList '/S' -PassThru; $null = $p.WaitForExit(120000); "kaldirma: $($p.ExitCode)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vcable-x64
+          path: ekran-*.png
