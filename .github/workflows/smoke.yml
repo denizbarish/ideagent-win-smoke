@@ -2,82 +2,118 @@ name: windows-smoke
 on: [push, workflow_dispatch]
 jobs:
   smoke:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-latest
+            exe: f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc
+            whisper: 03e3514a62e1369a98f5d503bb893bce17cfe4207072346fd6aa984d9033266f
+            speaker: 8757fdad217f5cb498cbbff7593c70b86b877979e6687b36bbc638746c9425e9
+          - arch: arm64
+            os: windows-11-arm
+            exe: ceeef8cad36fa0bde1c8add82db4bb47cc0372deb9a69463bd3b4ffb3c428e55
+            whisper: e386d128a0af7ffbb32f7b0786849e9f23ced657700332b2e6f7cf8b96856896
+            speaker: 3812bcedc5ac967836af3e64d505b887548b79c8cde44017ed527461d7743ec1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
+    env:
+      V: https://ideagent.org/api/v1/voice
     steps:
+      - name: Makine
+        run: |
+          "$env:PROCESSOR_ARCHITECTURE"; (Get-CimInstance Win32_OperatingSystem).Caption
       - name: Kurulum dosyasini indir ve dogrula
         run: |
-          $u = 'https://github.com/denizbarish/ideagent/releases/download/v0.4.0/ideagent-0.4.0-x64.exe'
-          Invoke-WebRequest $u -OutFile setup.exe
-          $h = (Get-FileHash setup.exe -Algorithm SHA256).Hash.ToLower()
-          "sha256 $h"
-          if ($h -ne 'f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc') { throw 'sha256 uyusmuyor' }
+          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.0/ideagent-0.4.0-${{ matrix.arch }}.exe" -OutFile setup.exe
+          $h = (Get-FileHash setup.exe -Algorithm SHA256).Hash.ToLower(); "sha256 $h"
+          if ($h -ne '${{ matrix.exe }}') { throw 'sha256 uyusmuyor' }
       - name: Sessiz kurulum
         run: |
           $p = Start-Process .\setup.exe -ArgumentList '/S' -Wait -PassThru
           "kurulum cikis kodu $($p.ExitCode)"
           Start-Sleep -Seconds 10
-          'Uninstall kayitlari:'
-          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*ideagent*' } | Format-List DisplayName, DisplayVersion, InstallLocation, UninstallString
-          $found = Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, "$env:USERPROFILE" -Recurse -Filter 'ideagent.exe' -ErrorAction SilentlyContinue -Depth 4 | Select-Object -First 5
-          "bulunan: $($found.FullName -join ', ')"
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*ideagent*' } | Format-List DisplayName, DisplayVersion
+          $found = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'ideagent.exe' -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $found) { throw 'ideagent.exe yok' }
-          $exe = $found[0].FullName
-          "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
-          (Get-Item $exe).VersionInfo | Format-List ProductVersion, FileVersion
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter '*ideagent*' | Select-Object FullName
+          "bulunan: $($found.FullName)"
+          "EXE=$($found.FullName)" | Out-File $env:GITHUB_ENV -Append
       - name: Uygulamayi ac, 30 sn calissin, ekran goruntusu
         run: |
-          $exe = $env:EXE
-          Start-Process $exe
+          Start-Process $env:EXE
           Start-Sleep -Seconds 30
           $procs = Get-Process ideagent -ErrorAction SilentlyContinue
-          "ideagent surec sayisi: $($procs.Count)"
-          $procs | Select-Object Id, MainWindowTitle | Format-Table
+          "ideagent surec sayisi: $($procs.Count); pencere: $(($procs | Where-Object MainWindowTitle).MainWindowTitle)"
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("$PWD\ekran.png")
-          Get-ChildItem "$env:APPDATA\ideagent" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize
-          Get-ChildItem "$env:APPDATA\ideagent\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\ekran-${{ matrix.arch }}.png")
           if ($procs.Count -lt 1) { throw 'uygulama 30 sn icinde kapandi' }
-      - name: whisper-server.exe saglik
+      - name: Ses dosyasi ve modeller
         run: |
-          Invoke-WebRequest 'https://ideagent.org/api/v1/voice/whisper-server-1.9.5-win32-x64.exe' -OutFile whisper-server.exe -UserAgent 'ideagent-smoke'
-          $h = (Get-FileHash whisper-server.exe -Algorithm SHA256).Hash.ToLower(); "sha256 $h"
-          if ($h -ne '03e3514a62e1369a98f5d503bb893bce17cfe4207072346fd6aa984d9033266f') { throw 'sha256 uyusmuyor' }
-          $p = Start-Process .\whisper-server.exe -ArgumentList '--help' -NoNewWindow -Wait -PassThru -RedirectStandardOutput w.out -RedirectStandardError w.err
-          "cikis kodu $($p.ExitCode)"; Get-Content w.out -TotalCount 5; Get-Content w.err -TotalCount 5
-          if ($p.ExitCode -ne 0) { throw 'whisper-server --help basarisiz' }
-      - name: Konusmaci paketi saglik
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, ([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen), ([System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$PWD\ornek.wav", $fmt)
+          $s.Speak('Hello world. This is a quick test of the dictation engine on Windows.')
+          $s.Dispose()
+          "wav bayt: $((Get-Item ornek.wav).Length)"
+          Invoke-WebRequest "$env:V/ggml-large-v3-turbo-q5_0.bin" -OutFile model.bin -UserAgent 'ideagent-smoke'
+          Invoke-WebRequest "$env:V/nemo_en_titanet_small.onnx" -OutFile spk.onnx -UserAgent 'ideagent-smoke'
+          if ((Get-FileHash model.bin -Algorithm SHA256).Hash.ToLower() -ne '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2') { throw 'model sha256' }
+          if ((Get-FileHash spk.onnx -Algorithm SHA256).Hash.ToLower() -ne 'ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e') { throw 'spk sha256' }
+      - name: Dikte (whisper-server ile gercek yaziya cevirme)
         run: |
-          Invoke-WebRequest 'https://ideagent.org/api/v1/voice/speaker-embed-2.0.3-win32-x64.tar.gz' -OutFile spk.tar.gz -UserAgent 'ideagent-smoke'
-          $h = (Get-FileHash spk.tar.gz -Algorithm SHA256).Hash.ToLower(); "sha256 $h"
-          if ($h -ne '8757fdad217f5cb498cbbff7593c70b86b877979e6687b36bbc638746c9425e9') { throw 'sha256 uyusmuyor' }
-          & "$env:SystemRoot\System32\tar.exe" -tvzf spk.tar.gz
+          Invoke-WebRequest "$env:V/whisper-server-1.9.5-win32-${{ matrix.arch }}.exe" -OutFile whisper-server.exe -UserAgent 'ideagent-smoke'
+          if ((Get-FileHash whisper-server.exe -Algorithm SHA256).Hash.ToLower() -ne '${{ matrix.whisper }}') { throw 'sha256 uyusmuyor' }
+          $srv = Start-Process .\whisper-server.exe -ArgumentList '-m','model.bin','--host','127.0.0.1','--port','8090' -PassThru -RedirectStandardError ws.err -RedirectStandardOutput ws.out
+          $ok = $false
+          for ($i = 0; $i -lt 120 -and -not $ok; $i++) { Start-Sleep 2; try { Invoke-WebRequest http://127.0.0.1:8090/ -UseBasicParsing | Out-Null; $ok = $true } catch {} }
+          if (-not $ok) { Get-Content ws.err -Tail 20; throw 'sunucu acilmadi' }
+          $t = Measure-Command { $r = & curl.exe -s http://127.0.0.1:8090/inference -F file=@ornek.wav -F response_format=json -F language=en }
+          "yanit ($([int]$t.TotalSeconds) sn): $r"
+          Stop-Process -Id $srv.Id -Force
+          if ($r -notmatch 'test') { Get-Content ws.err -Tail 20; throw 'yazi beklenen metni icermiyor' }
+      - name: Konusmaci ses izi (speaker-embed ile gercek gomme)
+        run: |
+          Invoke-WebRequest "$env:V/speaker-embed-2.0.3-win32-${{ matrix.arch }}.tar.gz" -OutFile spk.tar.gz -UserAgent 'ideagent-smoke'
+          if ((Get-FileHash spk.tar.gz -Algorithm SHA256).Hash.ToLower() -ne '${{ matrix.speaker }}') { throw 'sha256 uyusmuyor' }
           New-Item -ItemType Directory bin | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf spk.tar.gz -C bin
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          $p = Start-Process .\bin\speaker-embed.exe -ArgumentList '--help' -NoNewWindow -Wait -PassThru -WorkingDirectory bin -RedirectStandardOutput s.out -RedirectStandardError s.err
-          "cikis kodu $($p.ExitCode)"; Get-Content s.out -TotalCount 5; Get-Content s.err -TotalCount 5
-          if ($p.ExitCode -ne 0) { throw 'speaker-embed --help basarisiz' }
+          $code = @'
+          import struct, subprocess, sys, wave, os
+          w = wave.open('ornek.wav'); pcm = w.readframes(w.getnframes()); n = len(pcm) // 2
+          s = struct.unpack('<%dh' % n, pcm); f = [x / 32768.0 for x in s]
+          env = {'PATH': os.environ['SystemRoot'] + '\\System32;' + os.environ['SystemRoot'], 'SystemRoot': os.environ['SystemRoot']}
+          p = subprocess.Popen([os.path.abspath('bin/speaker-embed.exe'), '--model', os.path.abspath('spk.onnx')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd='bin', env=env)
+          hdr = p.stdout.read(8); assert hdr[:4] == b'SPK1', hdr; dim = struct.unpack('<I', hdr[4:])[0]
+          p.stdin.write(struct.pack('<I', n) + struct.pack('<%df' % n, *f)); p.stdin.flush()
+          d = struct.unpack('<I', p.stdout.read(4))[0]; v = struct.unpack('<%df' % d, p.stdout.read(4 * d))
+          p.stdin.write(struct.pack('<I', 0)); p.stdin.close(); rc = p.wait(30)
+          norm = sum(x * x for x in v) ** 0.5
+          print('boyut', dim, d, 'norm', round(norm, 3), 'cikis', rc)
+          sys.exit(0 if d == dim and d > 0 and norm > 0 and rc == 0 else 1)
+          '@
+          Set-Content emb.py ($code -replace '(?m)^          ', '')
+          python emb.py
+          if ($LASTEXITCODE -ne 0) { throw 'ses izi basarisiz' }
       - name: Kaldirma
         if: always()
         run: |
           Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep -Seconds 3
-          $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $u) { 'kaldirici yok'; exit 0 }
+          if (-not $env:EXE) { 'kurulum yok'; exit 0 }
+          $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
           $p = Start-Process $u.FullName -ArgumentList '/S' -Wait -PassThru
           Start-Sleep -Seconds 5
           "kaldirma cikis kodu $($p.ExitCode); exe kaldi mi: $(Test-Path $env:EXE)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ekran
-          path: ekran.png
+          name: ekran-${{ matrix.arch }}
+          path: ekran-${{ matrix.arch }}.png
