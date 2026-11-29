@@ -31,9 +31,9 @@ jobs:
           foreach ($k in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged') {
             New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name Value -Value 'Allow'
           }
-      - name: 0.4.1 kur ve sahte mikrofonla ac
+      - name: 0.4.2 kur ve sahte mikrofonla ac
         run: |
-          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.1/ideagent-0.4.1-${{ matrix.arch }}.exe" -OutFile app.exe
+          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.2/ideagent-0.4.2-${{ matrix.arch }}.exe" -OutFile app.exe
           $p = Start-Process .\app.exe -ArgumentList '/S' -PassThru; if (-not $p.WaitForExit(300000)) { throw 'kurulum takildi' }
           Start-Sleep 5
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter ideagent.exe -Depth 2 | Select-Object -First 1 -ExpandProperty FullName
@@ -42,6 +42,8 @@ jobs:
           Start-Sleep 20
       - name: Uygulamanin dikte hatti
         run: node dictate.mjs
+        env:
+          ROUNDS: 2
       - name: Kaldirma
         if: always()
         run: |
