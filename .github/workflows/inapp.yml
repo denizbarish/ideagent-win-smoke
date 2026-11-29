@@ -35,7 +35,7 @@ jobs:
       - name: Sonuc
         if: always()
         run: |
-          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 5; $v = (Get-Item $env:EXE).VersionInfo.ProductVersion; if ($v -like '0.4.1*' -and (Get-Process ideagent -ErrorAction SilentlyContinue)) { break } }
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 5; $v = (Get-Item $env:EXE -ErrorAction SilentlyContinue).VersionInfo.ProductVersion; if ($v -like '0.4.1*' -and (Get-Process ideagent -ErrorAction SilentlyContinue)) { break } }
           Start-Sleep 15
           "surum sonra: $((Get-Item $env:EXE).VersionInfo.ProductVersion)"
           "surec: $((Get-Process ideagent -ErrorAction SilentlyContinue).Count)"
