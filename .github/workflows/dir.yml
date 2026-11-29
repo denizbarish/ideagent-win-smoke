@@ -5,8 +5,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade]
-    runs-on: windows-latest
+        include:
+          - { arch: x64, os: windows-latest, scenario: fresh, old: f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc, new: b5df18cfff2293488fe444a31fc9a467c1c5b4cfa750c20806208456c8c7e9d1 }
+          - { arch: x64, os: windows-latest, scenario: upgrade, old: f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc, new: b5df18cfff2293488fe444a31fc9a467c1c5b4cfa750c20806208456c8c7e9d1 }
+          - { arch: arm64, os: windows-11-arm, scenario: upgrade, old: ceeef8cad36fa0bde1c8add82db4bb47cc0372deb9a69463bd3b4ffb3c428e55, new: d37ec6265ec9df366a6579cb4cec8aedc2484ead3d06935d1e0ed1e20b1892d1 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -14,43 +17,67 @@ jobs:
     steps:
       - name: Dosyalar
         run: |
-          Invoke-WebRequest "https://github.com/denizbarish/ideagent-win-smoke/releases/download/test-dir/ideagent-0.4.0-x64.exe" -OutFile test.exe
-          if ((Get-FileHash test.exe -Algorithm SHA256).Hash.ToLower() -ne '88a78a7268b584eff7643b16f3222922f34f66660dfdd7ff39fe5d27c72cf2e4') { throw 'test sha256' }
-          Invoke-WebRequest "https://github.com/denizbarish/ideagent/releases/download/v0.4.0/ideagent-0.4.0-x64.exe" -OutFile rel.exe
-          if ((Get-FileHash rel.exe -Algorithm SHA256).Hash.ToLower() -ne 'f2a80b359e6cd4dc050dab947376f93059c2e2ad4e44f39405851cd939964cbc') { throw 'rel sha256' }
-      - name: Onceki surum (yalniz upgrade)
+          $R = 'https://github.com/denizbarish/ideagent/releases/download'
+          Invoke-WebRequest "$R/v0.4.0/ideagent-0.4.0-${{ matrix.arch }}.exe" -OutFile old.exe
+          Invoke-WebRequest "$R/v0.4.1/ideagent-0.4.1-${{ matrix.arch }}.exe" -OutFile new.exe
+          if ((Get-FileHash old.exe -Algorithm SHA256).Hash.ToLower() -ne '${{ matrix.old }}') { throw 'old sha256' }
+          if ((Get-FileHash new.exe -Algorithm SHA256).Hash.ToLower() -ne '${{ matrix.new }}') { throw 'new sha256' }
+      - name: 0.4.0 kur, ac, veri birak (yalniz upgrade)
         if: matrix.scenario == 'upgrade'
         run: |
-          $p = Start-Process .\rel.exe -ArgumentList '/S' -Wait -PassThru; "0.4.0 kurulum: $($p.ExitCode)"
+          $p = Start-Process .\old.exe -ArgumentList '/S' -Wait -PassThru; "0.4.0 kurulum: $($p.ExitCode)"
           Start-Sleep 5
-          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\@ideagentdesktop\ideagent.exe")) { throw '0.4.0 eski klasorde degil' }
-      - name: Test kurulumu
+          $exe = "$env:LOCALAPPDATA\Programs\@ideagentdesktop\ideagent.exe"
+          if (-not (Test-Path $exe)) { throw '0.4.0 eski klasorde degil' }
+          Start-Process $exe; Start-Sleep 25
+          $ud = "$env:APPDATA\@ideagent\desktop"
+          "userData var mi: $(Test-Path $ud)"; Get-ChildItem $ud -ErrorAction SilentlyContinue | Select-Object -First 8 -ExpandProperty Name
+          if (-not (Test-Path "$ud\ideagent.db")) { throw 'ideagent.db yok' }
+          'isaret' | Out-File "$ud\smoke-isaret.txt"
+          "DB_HASH=$((Get-Item "$ud\ideagent.db").Length)" | Out-File $env:GITHUB_ENV -Append
+      - name: 0.4.1 kur (upgrade: uygulama icindeki guncelleyicinin argumanlariyla)
         run: |
-          $args = if ('${{ matrix.scenario }}' -eq 'upgrade') { @('--updated','/S') } else { @('/S') }
-          $p = Start-Process .\test.exe -ArgumentList $args -Wait -PassThru; "test kurulum ($($args -join ' ')): $($p.ExitCode)"
-          Start-Sleep 8
-          Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force
+          $a = if ('${{ matrix.scenario }}' -eq 'upgrade') { @('--updated','/S','--force-run') } else { @('/S') }
+          if ('${{ matrix.scenario }}' -eq 'upgrade') { Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3 }
+          $p = Start-Process .\new.exe -ArgumentList $a -Wait -PassThru; "0.4.1 kurulum ($($a -join ' ')): $($p.ExitCode)"
+          Start-Sleep 25
           $key = Get-ChildItem 'HKCU:\Software' | Where-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallLocation -like '*Programs*' } | Select-Object -First 1
           $loc = (Get-ItemProperty $key.PSPath).InstallLocation; "InstallLocation: $loc"
-          $new = Test-Path "$env:LOCALAPPDATA\Programs\ideagent\ideagent.exe"; $old = Test-Path "$env:LOCALAPPDATA\Programs\@ideagentdesktop\ideagent.exe"
-          "yeni klasor: $new; eski klasor: $old"
-          Get-ChildItem "$env:LOCALAPPDATA\Programs" | Select-Object -ExpandProperty Name
+          $exe = "$loc\ideagent.exe"; "surum: $((Get-Item $exe).VersionInfo.ProductVersion)"
+          "Programs: $((Get-ChildItem "$env:LOCALAPPDATA\Programs" | Select-Object -ExpandProperty Name) -join ', ')"
           $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ideagent.lnk").TargetPath; "kisayol: $lnk"
-          if ('${{ matrix.scenario }}' -eq 'fresh') { if (-not $new -or $old -or $loc -notlike '*\ideagent') { throw 'yeni kurulum ideagent klasorune gitmedi' } }
-          else { if ($new -or -not $old -or $loc -notlike '*\@ideagentdesktop') { throw 'guncelleme yerinde kalmadi' } }
-          if ($lnk -notlike "$loc*") { throw 'kisayol kurulum yerini gostermiyor' }
-          "EXE=$loc\ideagent.exe" | Out-File $env:GITHUB_ENV -Append
-      - name: Acilis
+          $n = (Get-Process ideagent -ErrorAction SilentlyContinue).Count; "force-run sonrasi surec: $n"
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike '0.4.1*') { throw 'surum 0.4.1 degil' }
+          if ($lnk -ne $exe) { throw 'kisayol yanlis' }
+          if ('${{ matrix.scenario }}' -eq 'fresh') { if ($loc -notlike '*\Programs\ideagent') { throw 'yeni kurulum ideagent klasorune gitmedi' } }
+          else {
+            if ($loc -notlike '*\@ideagentdesktop' -or (Test-Path "$env:LOCALAPPDATA\Programs\ideagent")) { throw 'guncelleme yerinde kalmadi' }
+            if ($n -lt 1) { throw 'force-run uygulamayi acmadi' }
+            $ud = "$env:APPDATA\@ideagent\desktop"
+            "isaret korundu: $(Test-Path "$ud\smoke-isaret.txt"); db: $(Test-Path "$ud\ideagent.db")"
+            if (-not (Test-Path "$ud\smoke-isaret.txt") -or -not (Test-Path "$ud\ideagent.db")) { throw 'kullanici verisi kayboldu' }
+          }
+          "EXE=$exe" | Out-File $env:GITHUB_ENV -Append
+      - name: Ekran
+        if: always()
         run: |
-          Start-Process $env:EXE; Start-Sleep 25
-          $n = (Get-Process ideagent -ErrorAction SilentlyContinue).Count; "surec: $n"; if ($n -lt 1) { throw 'acilmadi' }
-          Get-Process ideagent | Stop-Process -Force
+          if (-not (Get-Process ideagent -ErrorAction SilentlyContinue)) { Start-Process $env:EXE; Start-Sleep 20 }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\ekran.png")
       - name: Kaldirma
         if: always()
         run: |
-          Start-Sleep 3
+          Get-Process ideagent -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
           if (-not $env:EXE) { exit 0 }
           $u = Get-ChildItem (Split-Path $env:EXE) -Filter 'Uninstall*.exe' | Select-Object -First 1
           $p = Start-Process $u.FullName -ArgumentList '/S' -Wait -PassThru; Start-Sleep 5
           "kaldirma: $($p.ExitCode); exe kaldi mi: $(Test-Path $env:EXE)"
           if (Test-Path $env:EXE) { throw 'kaldirilmadi' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-${{ matrix.arch }}-${{ matrix.scenario }}
+          path: ekran.png
