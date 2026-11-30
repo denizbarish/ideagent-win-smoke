@@ -1,0 +1,44 @@
+name: inapp-update-mac
+on: workflow_dispatch
+jobs:
+  inapp:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: playwright-core
+        run: npm i --no-save --no-audit --no-fund playwright-core@1.49.1
+      - name: 0.4.1 kur ve ac
+        run: |
+          mkdir -p ~/Applications
+          curl -sSLo old.zip https://github.com/denizbarish/ideagent/releases/download/v0.4.1/ideagent-0.4.1-arm64.zip
+          ditto -x -k old.zip ~/Applications
+          xattr -dr com.apple.quarantine ~/Applications/ideagent.app || true
+          echo "surum once: $(defaults read ~/Applications/ideagent.app/Contents/Info.plist CFBundleShortVersionString)"
+          ~/Applications/ideagent.app/Contents/MacOS/ideagent --remote-debugging-port=9222 > app1.log 2>&1 &
+          sleep 25
+      - name: Uygulama ici guncelleme
+        run: node inapp.mjs
+      - name: Sonuc
+        if: always()
+        run: |
+          UD="$HOME/Library/Application Support/@ideagent/desktop"
+          for i in $(seq 1 24); do sleep 5; pgrep -fl "ideagent.app/Contents/MacOS/ideagent" && break; done
+          sleep 20; screencapture -x ekran-sonra-20sn.png || true
+          sleep 60; screencapture -x ekran-sonra-80sn.png || true
+          echo "surum sonra: $(defaults read ~/Applications/ideagent.app/Contents/Info.plist CFBundleShortVersionString)"
+          echo "surecler:"; ps -axo pid,command | grep -i "ideagent" | grep -v grep | cut -c1-200
+          echo "updates/app:"; ls -la "$UD/updates/app" || true
+          echo "launched: $(cat "$UD/updates/app/launched" 2>/dev/null)"; echo "attempt: $(cat "$UD/updates/app/attempt.json" 2>/dev/null)"
+          echo "swap log:"; cat "$UD/updates/app/app-swap.log" 2>/dev/null || true
+          echo "ayarlar:"; sqlite3 "file:$UD/ideagent.db?mode=ro" "select key, substr(value,1,120) from settings where key like 'updates.%'" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inapp-mac
+          path: |
+            ekran-*.png
+            app1.log
